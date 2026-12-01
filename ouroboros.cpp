@@ -7,6 +7,7 @@
 #include <iostream>
 #include <string>
 #include <random>
+#include <fstream>
 
 #ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
 #define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
@@ -16,6 +17,7 @@ using namespace std;
 
 const int WIDTH = 30;
 const int HEIGHT = 18;
+const char *const HIGHSCORE_FILE = "ouroboros_highscore.txt";
 
 struct Point
 {
@@ -141,6 +143,12 @@ public:
             placeFood();
     }
 
+    int tickMs() const
+    {
+        int ms = 140 - (score_ / 4) * 8;
+        return std::max(60, ms);
+    }
+
     bool onSnake(Point p) const
     {
         return find(snake_.begin(), snake_.end(), p) != snake_.end();
@@ -180,7 +188,7 @@ private:
     }
 
     deque<Point> snake_;
-    Point food_{0,0};
+    Point food_{0, 0};
     Direction heading_ = Direction::Right;
     Direction pending_ = Direction::Right;
 
@@ -193,7 +201,13 @@ void enableAnsi()
 {
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
     DWORD mode = 0;
-    GetConsoleMode(out, &mode);
+
+    if (out == INVALID_HANDLE_VALUE)
+        return;
+
+    if (!GetConsoleMode(out, &mode))
+        return;
+
     SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
 }
 
@@ -205,13 +219,15 @@ const char *const FOOD = "\x1b[41m \x1b[0m";
 const char *const EMPTY = " ";
 const char *const CLEAR_REST_OF_LINE = "\x1b[K";
 
-std::string renderFrame(const Game &game)
+std::string renderFrame(const Game &game, int best)
 {
     std::string out = "\x1b[H";
-    out += std::string("OUROBOROS") + CLEAR_REST_OF_LINE + "\n";
+    out += "OUROBOROS score: " + std::to_string(game.score()) + " best: " + std::to_string(best) + CLEAR_REST_OF_LINE + "\n";
+
     for (int i = 0; i < WIDTH + 2; i++)
         out += WALL;
     out += "\n";
+
     for (int y = 0; y < HEIGHT; y++)
     {
         out += WALL;
@@ -226,10 +242,10 @@ std::string renderFrame(const Game &game)
             {
                 out += BODY;
             }
-            else if (p == game.food()) 
+            else if (p == game.food())
             {
                 out += FOOD;
-            } 
+            }
             else
             {
                 out += EMPTY;
@@ -238,9 +254,11 @@ std::string renderFrame(const Game &game)
         out += WALL;
         out += "\n";
     }
+
     for (int i = 0; i < WIDTH + 2; i++)
         out += WALL;
     out += "\n";
+
     switch (game.state())
     {
 
@@ -314,12 +332,31 @@ Key readKey()
     return Key::None;
 }
 
+int loadHighScore()
+{
+    std::ifstream in(HIGHSCORE_FILE);
+    int best = 0;
+    if (!(in >> best) || best < 0)
+        return 0;
+    return best;
+}
+
+void saveHighScore(int best)
+{
+    std::ofstream out(HIGHSCORE_FILE);
+    out << best << "\n";
+}
+
 int main()
 {
     enableAnsi();
+    int best = loadHighScore();
+    const int bestAtStart = best;
     Game game;
+
     std::cout << "\x1b[2J\x1b[?25l";
     bool running = true;
+
     while (running)
     {
         Key key = readKey();
@@ -350,13 +387,25 @@ int main()
             }
             key = readKey();
         }
+
         if (!running)
             break;
+
         game.update();
-        std::cout << renderFrame(game) << std::flush;
-        Sleep(140);
+        
+        best = max(best, game.score());
+
+        cout << renderFrame(game, best) << std::flush;
+
+        Sleep(game.tickMs());
     }
-    std::cout << "\x1b[0m\x1b[?25h";
-    std::cout << "Thanks for playing!\n";
+
+    cout << "\x1b[0m\x1b[?25h";
+
+    if (best > bestAtStart) 
+        saveHighScore(best);
+
+    cout << "Thanks for playing! Best score: " << best << "\n";
+
     return 0;
 }
